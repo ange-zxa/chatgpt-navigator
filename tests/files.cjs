@@ -37,9 +37,10 @@ const ext=require('node:path').resolve(__dirname,'../chatgpt-navigator');
     await page.waitForTimeout(1200);
     assert.equal(await page.locator('main').evaluate(e=>e.scrollTop),0);
     await page.locator('#scan').click();
-    await page.waitForFunction(()=>document.querySelector('main').scrollTop>0,null,{timeout:2500});
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('main').evaluate(el=>el.scrollTop),0);
     await page.keyboard.press('Escape');
-    console.log('PASS: visible files suppress automatic scrolling, manual scan still works');
+    console.log('PASS: visible files suppress automatic scrolling, refresh stays in place');
     console.log('PASS: stationary pointer, first click PDF and DOCX, no scroll');
   }finally{await browser.close();}
 })();

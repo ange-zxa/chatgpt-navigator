@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "提问导航 · ChatGPT",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "description": "在 ChatGPT 网页对话区左侧预览提问、跳转并高亮当前阅读位置。仅在本地运行。",
   "content_scripts": [
     {
@@ -26,5 +26,5 @@
       "run_at": "document_idle"
     }
   ],
-  "version_name": "1.3.2 实验版"
+  "version_name": "1.3.3 实验版"
 }

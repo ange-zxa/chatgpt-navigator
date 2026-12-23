@@ -128,11 +128,10 @@ const path = require('node:path');
     });
     await page.locator('#scan').filter({hasText:/^10$/}).waitFor({timeout:3000});
     await page.locator('#scan').click();
-    await page.locator('#scan').filter({hasText:/^30$/}).waitFor({timeout:15000});
-    assert.equal(await buttons.count(),30);
-    assert.equal(await page.locator('main').evaluate(el=>el.scrollTop),7000);
-    assert.equal(await buttons.first().getAttribute('aria-label'),'提问 1 问题 0');
-    console.log('PASS: two delayed history batches, original bottom restored');
+    await page.waitForTimeout(600);
+    assert.equal(await buttons.count(),10);
+    assert.equal(await page.locator('main').evaluate(el=>el.scrollTop),1800);
+    console.log('PASS: no scroll fallback without a history request');
     console.log('PASS: extension injection, geometry, preview, navigation, new turns, overflow, chat replacement');
   } finally { await browser.close(); }
 })();

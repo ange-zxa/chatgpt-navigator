@@ -97,6 +97,14 @@ const extension=require('node:path').resolve(__dirname,'../chatgpt-navigator');
         assert.ok(await first.evaluate(el=>el.isConnected));
         assert.equal(requests.filter(r=>r[2]).length,2);
         assert.equal(await page.evaluate(()=>window.moves),0);
+        await scan.click();
+        await scan.filter({hasText:'…'}).waitFor({timeout:2000});
+        await scan.click();
+        await page.waitForTimeout(600);
+        assert.equal(await buttons.count(),6);
+        assert.equal(await page.evaluate(()=>window.moves),0);
+        assert.equal(requests.filter(r=>r[2]).length,2);
+        console.log('PASS: cancel manual refresh, old index and scroll position preserved');
         console.log('PASS: answer refresh, append, duplicate refresh, original marker preserved, zero additional history requests');
         for(let i=0;i<5;i++) assert.equal(await buttons.nth(i).getAttribute('aria-label'),'提问 '+(i+1)+' 问题 '+(i+1));
         await page.evaluate(()=>{

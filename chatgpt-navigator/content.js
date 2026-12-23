@@ -90,9 +90,9 @@
     label();
   }
   function label() {
-    control.textContent = job ? (job.jump ? '定位中' : '扫描中 '+list.length+' ×') : loading ? list.length+' …' : status || String(list.length);
+    control.textContent = job ? '定位中' : loading ? list.length+' …' : status || String(list.length);
     control.title = job ? '点击停止' : loading ? '后台加载中，点击停止' : (source || (historyRows.length ? '已读取对话数据' : '仅记录网页已加载的内容'))+
-      '，共 '+list.length+' 条提问。点击手动滚动补扫';
+      '，共 '+list.length+' 条提问。点击在原位刷新目录';
     control.setAttribute('aria-label',control.title);
   }
   function preview(b) {
@@ -154,7 +154,7 @@
     const id = location.pathname.match(/\/c\/([\w-]+)\/?$/)?.[1];
     if (!id || payload?.id!==id || !Array.isArray(payload.rows) ||
         !payload.rows.every(r=>typeof r?.id==='string' && typeof r.node==='string' && typeof r.text==='string')) return;
-    const names={end:'已读取对话数据',partial:'部分记录，分页中止',format:'未识别数据格式',denied:'访问被拒绝',limited:'请求受限'};
+    const names={local:'仅刷新已加载的内容',end:'已读取对话数据',partial:'部分记录，分页中止',format:'未识别数据格式',denied:'访问被拒绝',limited:'请求受限'};
     const append=payload.state==='append';
     if (route!==location.pathname || (!append && payload.rows.length)) reset();
     if (!append) {
@@ -183,6 +183,12 @@
   });
   function matchRow(el) {
     for (let a=el;a && a!==main;a=a.parentElement) {
+      // ChatGPT may put a list of message IDs on a wrapper, separate from the turn key.
+      const ids=a.getAttribute('data-chatgpt-search-message-ids');
+      if (ids) {
+        const matches=new Set((ids.match(/[\w-]+/g)||[]).map(id=>byId.get(id)).filter(Boolean));
+        if (matches.size===1) return matches.values().next().value;
+      }
       for (const attr of ['data-message-id','data-content-search-unit-key','data-turn-key','data-content-search-turn-key']) {
         const row=byId.get(a.getAttribute(attr));
         if (row) return row;
@@ -232,7 +238,7 @@
     const scope = main.contains(pane) ? pane : main;
     host.hidden = !nodes.length && !cache.size;
     // A virtualized turn can be replaced by a spacer. Keep only its key, preview and geometry.
-    if (!persistent && (nodes.some(el=>el.closest(virtual)) || job?.scan)) {
+    if (!persistent && (nodes.some(el=>el.closest(virtual)))) {
       cache.clear();
       persistent = true;
     }
@@ -315,57 +321,17 @@
   function valid(token) {
     return job===token && route===location.pathname && pane?.isConnected;
   }
-  async function scan(rebuild) {
-    if (!pane || job || route!==location.pathname) return;
-    const token = job = {scan:true};
-    const bottom = height()-pane.scrollTop;
-    const ref = list.find(m=>m.el && offset(m.el)>=0) || list.findLast(m=>m.el);
-    const initial = ref && offset(ref.el);
-    if (rebuild && !historyRows.length) cache.clear();
-    sync();
-    label();
-    // Use overlapping viewports so prompts between virtual windows are captured.
-    clampScroll(height());
-    await pause(180);
-    let quiet = 0, stalled = 0;
-    while (valid(token)) {
-      sync();
-      if (!valid(token)) return;
-      const before = pane.scrollTop, size = height(), count = cache.size;
-      if (before<=1) {
-        await pause(300);
-        if (!valid(token)) return;
-        sync();
-        if (!valid(token)) return;
-        if (height()>size && pane.scrollTop<=1) clampScroll(height()-size);
-        quiet = height()===size && pane.scrollTop<=1 && cache.size===count ? quiet+1 : 0;
-        if (quiet>=6) break;
-      } else {
-        quiet = 0;
-        clampScroll(before-Math.max(1,pane.clientHeight*.82));
-        await settle();
-        if (!valid(token)) return;
-        stalled = pane.scrollTop>=before && height()===size ? stalled+1 : 0;
-        if (stalled>=5) break;
-      }
-    }
-    if (!valid(token)) return;
-    const saved = cache.get(ref?.key);
-    clampScroll(bottom<2 ? height() : saved ? height()-saved.dist-initial : height()-bottom);
-    await pause(160);
-    if (!valid(token)) return;
-    if (bottom>=2 && saved?.el?.isConnected) clampScroll(pane.scrollTop+offset(saved.el)-initial);
-    stop(stalled>=5 ? '未完成' : '');
-    rescan();
-  }
   async function jump(m) {
     cancelPages();
     stop();
     pinned=null;
     const token = job = {jump:true};
     label();
-    let low=0, high=height(), stable=0, oldHeight=height();
-    for (let attempt=0;attempt<100 && valid(token);attempt++) {
+    const originalBottom=height()-pane.scrollTop;
+    let low=0, high=height(), stable=0, oldHeight=height(), edgeSince=0, retries=0;
+    let earliest, progress=Date.now();
+    const deadline=progress+45000;
+    for (let attempt=0;valid(token) && Date.now()<deadline && Date.now()-progress<8000;attempt++) {
       sync();
       if (!valid(token)) return;
       const target = cache.get(m.key);
@@ -383,7 +349,7 @@
           stable=0;
           clampScroll(pane.scrollTop+delta);
         }
-      } else if (target?.anchor?.isConnected) {
+      } else if (target?.anchor?.isConnected && attempt<12) {
         // A placeholder can be mounted before the actual message bubble.
         const delta=offset(target.anchor)+(target.inset || 0)-inset;
         if (Math.abs(delta)>1) clampScroll(pane.scrollTop+delta);
@@ -391,24 +357,65 @@
         clampScroll(height()-estimate(m)-inset);
       } else {
         // Correct stale estimates after layout changes using the visible range.
-        const index = list.indexOf(m);
-        const first = list.findIndex(x=>x.el), last = list.findLastIndex(x=>x.el);
+        const index=list.indexOf(m);
+        const first=list.findIndex(x=>x.el);
+        const last=list.findLastIndex(x=>x.el);
+        if (index<0) break;
         if (oldHeight!==height()) { low=0; high=oldHeight=height(); }
-        if (first>=0 && index<first && pane.scrollTop<2) {
-          // The site's own list may not yet contain this page. Only a user
-          // initiated jump may scroll to its edge to trigger older turns.
-          await pause(160);
-          continue;
+        if (first>=0 && (earliest===undefined || first<earliest)) {
+          earliest=first;
+          progress=Date.now();
+          retries=0;
         }
-        if (first>=0 && index<first) high=pane.scrollTop;
-        else if (last>=0 && index>last) low=pane.scrollTop;
-        if (first>=0 && (index<first || index>last)) clampScroll((low+high)/2);
+        if (first>=0 && index<first) {
+          if (pane.scrollTop<=1) {
+            // If prepending leaves scrollTop at zero, the next page may only
+            // load after leaving and re-entering the top loading zone.
+            edgeSince ||= Date.now();
+            const advanced=progress>=edgeSince && retries===0 && attempt>1;
+            if (Date.now()-edgeSince >= (advanced?300:1000+retries*600) && retries<4 && height()>1) {
+              retries++;
+              clampScroll(Math.min(height(),pane.clientHeight*1.25));
+              await settle();
+              if (!valid(token)) return;
+              sync();
+              if (!valid(token)) return;
+              if (!cache.get(m.key)?.el) clampScroll(0);
+              edgeSince=Date.now();
+            }
+          } else {
+            edgeSince=0;
+            // The first rendered prompt can be far above the viewport.
+            high=Math.min(high,pane.scrollTop,Math.max(0,pane.scrollTop+offset(list[first].el)));
+            if (low>=high) low=0;
+            clampScroll(high<pane.clientHeight ? 0 : (low+high)/2);
+          }
+        } else if (last>=0 && index>last) {
+          edgeSince=0;
+          low=Math.max(low,pane.scrollTop);
+          if (low>=high) high=height();
+          clampScroll(high-low<4?high:(low+high)/2);
+        } else if (first<0 && attempt%5===0) {
+          clampScroll(Math.max(0,pane.scrollTop-pane.clientHeight));
+        }
       }
       await pause(100);
     }
-    if (valid(token)) stop('未定位，重扫');
+    if (valid(token)) {
+      clampScroll(height()-originalBottom);
+      stop('未定位，重试');
+      rescan();
+    }
   }
-  control.onclick = ()=>loading ? cancelPages() : job ? stop() : scan(true);
+  control.onclick = () => {
+    if (loading) return cancelPages();
+    if (job) return stop();
+    status='';
+    label();
+    rescan();
+    // Only the history bridge can refresh additional pages. Never scroll here.
+    document.dispatchEvent(new Event('local-prompt-refresh-v1'));
+  };
   nav.onmouseleave = reveal;
   nav.onfocusout = schedule;
   nav.onscroll = ()=>{ tip.hidden=true; };
@@ -436,7 +443,7 @@
     if (!host.isConnected || route!==location.pathname || records.some(r=>r.target!==host && r.target.nodeType===1 && inChat(r.target) && (r.type==='attributes' ||
       [...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1 && (n.matches(watched)||n.querySelector(watched)))))) rescan();
   }).observe(document.documentElement,{subtree:true,childList:true,attributes:true,
-    attributeFilter:['hidden','inert','data-turn','data-conversation-role','data-message-author-role','data-user-message-bubble','data-content-search-unit-key','data-turn-key','data-content-search-turn-key']});
+    attributeFilter:['hidden','inert','data-turn','data-conversation-role','data-message-author-role','data-user-message-bubble','data-chatgpt-search-message-ids','data-content-search-unit-key','data-turn-key','data-content-search-turn-key']});
   document.dispatchEvent(new Event('local-prompt-ready-v1'));
   rescan();
 })();

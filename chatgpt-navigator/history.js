@@ -4,7 +4,7 @@
   const original = window.fetch;
   const current = () => location.pathname.match(/\/c\/([\w-]+)\/?$/)?.[1];
   const route = /^\/backend-api\/(conversations?)\/([\w-]+)\/?$/;
-  let pending, running, session, sequence=0, delivered=0;
+  let template, expiry, pending, running, session, sequence=0, delivered=0;
   function publish() {
     if (pending?.id && pending.id===current()) {
       document.dispatchEvent(new CustomEvent('local-prompt-index-v1',{detail:JSON.stringify(pending)}));
@@ -22,11 +22,46 @@
     running=null;
   }
   window.navigation?.addEventListener('navigatesuccess',()=>{
+    if (template?.id!==current()) template=null;
     if (pending?.id!==current()) pending=null;
     if (session?.id!==current()) session=null;
     if (running?.chat!==current()) cancel();
   });
-  window.addEventListener('pagehide',cancel);
+  window.addEventListener('pagehide',()=>{template=null;cancel();});
+  // Permit one refresh only during a real click on our own control.
+  let clicked=false;
+  document.addEventListener('click',e=>{
+    const host=document.getElementById('local-prompt-navigator');
+    clicked=!!(e.isTrusted && host && e.target===host && e.composedPath()[0]===host.shadowRoot?.getElementById('scan'));
+    if (clicked) setTimeout(()=>{clicked=false;},0);
+  },true);
+  document.addEventListener('local-prompt-refresh-v1',async()=>{
+    if (!clicked || running) return;
+    clicked=false;
+    const id=current();
+    if (!id) return;
+    if (!template || template.id!==id) return report(id,[],'local',0);
+    const {request}=template;
+    const controller=running=new AbortController();
+    controller.chat=id;
+    const timeout=setTimeout(()=>controller.abort(),12000);
+    const order=++sequence;
+    report(id,[],'loading',0);
+    try {
+      const response=await original.call(window,request.url,{method:'GET',mode:'same-origin',
+        headers:request.headers,credentials:request.credentials,redirect:'error',signal:controller.signal});
+      if (running!==controller || current()!==id) return;
+      if (!response.ok) return report(id,[],response.status===429?'limited': [401,403].includes(response.status)?'denied':'partial',0);
+      clearTimeout(timeout);
+      await read(response,request,order,controller);
+      if (running===controller) report(id,[],'partial',0);
+    } catch {
+      if (running===controller) report(id,[],'partial',0);
+    } finally {
+      clearTimeout(timeout);
+      if (running===controller) running=null;
+    }
+  });
   document.addEventListener('local-prompt-cancel-v1',cancel);
   function row(m,node) {
     if (m?.author?.role!=='user' || m.metadata?.is_visually_hidden_from_conversation) return;
@@ -76,7 +111,7 @@
     const end=hasMore===false || !items.length || (body.mapping && !missing && !cursor && !hasMore);
     return {rows,missing,end,cursor:end?null:cursor || oldest};
   }
-  async function read(response,request,order) {
+  async function read(response,request,order,refresh) {
     if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return;
     const url=new URL(response.url);
     const match=url.pathname.match(route);
@@ -84,9 +119,16 @@
     const [,kind,id]=match, legacy=kind==='conversation';
     let data=await response.clone().json();
     if (order<delivered || current()!==id || (data.conversation_id && data.conversation_id!==id)) return;
+    if (refresh && running!==refresh) return;
     delivered=order;
+    if (!refresh) {
+      // Retain the existing same-origin request only briefly, never persist it.
+      template={id,request};
+      clearTimeout(expiry);
+      expiry=setTimeout(()=>{template=null;},300000);
+    }
     // Refreshes of the newest page must not restart or cancel an older-page walk.
-    if (session?.id===id) {
+    if (!refresh && session?.id===id) {
       const latest=parse(data,legacy);
       if (!latest) return;
       const added=[];
@@ -105,7 +147,18 @@
     const live=()=>running===controller && current()===id && !controller.signal.aborted;
     const seen=new Set(), cursors=new Set();
     let rows=[],pages=0,expected;
-    const finish=state=>{ if(live()) report(id,rows,state,pages); };
+    const previous=refresh && session?.id===id ? session : null;
+    const finish=state=>{
+      if (!live()) return;
+      if (previous && state==='loading') return;
+      if (previous && state!=='end' && previous.rows.length>rows.length) {
+        session=previous;
+        report(id,[],state,pages);
+      } else {
+        if (previous) session={id,rows,seen};
+        report(id,rows,state,pages);
+      }
+    };
     try {
       while (live()) {
         if (data.conversation_id && data.conversation_id!==id) return finish('partial');
@@ -118,7 +171,7 @@
           return true;
         });
         rows=added.concat(rows);
-        session={id,rows,seen};
+        if (!previous) session={id,rows,seen};
         if (legacy || page.end) return finish('end');
         if (!page.paginated && pages>1 && !added.length) return finish('partial');
         if (pages>=41 || typeof page.cursor!=='string' || !page.cursor || cursors.has(page.cursor))
@@ -142,7 +195,7 @@
         } finally { clearTimeout(timeout); }
       }
     } catch {
-      if (running===controller) report(id,rows,'partial',pages);
+      if (running===controller) report(id,previous?[]:rows,'partial',pages);
     } finally { if (running===controller) running=null; }
   }
   window.fetch=function fetch(input,init) {
