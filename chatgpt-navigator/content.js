@@ -57,9 +57,9 @@
     #scan::before { display:none }
     #scan:hover, #scan:focus-visible { opacity:1; box-shadow:0 1px 6px #8884 }
   `;
-  const turn = '[data-turn-key],[data-message-id],[data-content-search-turn-key],[data-testid^="conversation-turn-"]';
+  const turn = '[data-content-search-unit-key],[data-turn-key],[data-message-id],[data-content-search-turn-key],[data-testid^="conversation-turn-"]';
   const virtual = '[data-virtualized-turn],[data-turn-key],[data-content-search-turn-key]';
-  const keyOf = el => el?.getAttribute('data-turn-key') || el?.getAttribute('data-message-id')
+  const keyOf = el => el?.getAttribute('data-content-search-unit-key') || el?.getAttribute('data-turn-key') || el?.getAttribute('data-message-id')
     || el?.getAttribute('data-content-search-turn-key') || el?.getAttribute('data-testid');
   const cache = new Map();
   let list = [], pane, main, route = location.pathname, job, frame, active, status = '';
@@ -131,7 +131,9 @@
     else nav.replaceChildren(...buttons);
     label();
   }
+  let pinned;
   function reset() {
+    pinned=null;
     job = null;
     byId.clear(); byText.clear();
     historyRows = [];
@@ -181,7 +183,7 @@
   });
   function matchRow(el) {
     for (let a=el;a && a!==main;a=a.parentElement) {
-      for (const attr of ['data-message-id','data-turn-key','data-content-search-turn-key']) {
+      for (const attr of ['data-message-id','data-content-search-unit-key','data-turn-key','data-content-search-turn-key']) {
         const row=byId.get(a.getAttribute(attr));
         if (row) return row;
       }
@@ -292,6 +294,12 @@
       if ((m.el ? offset(m.el) : remaining-estimate(m)) <= pane.clientHeight*.32) i=j;
     }
     if (remaining<2 && pane.scrollTop>0) i=list.length-1;
+    // Adjacent short turns can share the reading zone. Honor the click until scrolling.
+    if (pinned) {
+      const index=list.indexOf(pinned.target);
+      if (index>=0 && pinned.target.el && Math.abs(pane.scrollTop-pinned.y)<2) i=index;
+      else pinned=null;
+    }
     if (active!==nav.children[i]) {
       active?.removeAttribute('aria-current');
       active = nav.children[i];
@@ -353,6 +361,7 @@
   async function jump(m) {
     cancelPages();
     stop();
+    pinned=null;
     const token = job = {jump:true};
     label();
     let low=0, high=height(), stable=0, oldHeight=height();
@@ -364,12 +373,21 @@
       if (target?.el) {
         const delta = offset(target.el)-inset;
         if (Math.abs(delta)<2 || (delta<0 && pane.scrollTop<2) || (delta>0 && height()-pane.scrollTop<2)) {
-          if (++stable>=2) { stop(''); rescan(); return; }
+          if (++stable>=2) {
+            pinned={target,y:pane.scrollTop};
+            stop('');
+            rescan();
+            return;
+          }
         } else {
           stable=0;
           clampScroll(pane.scrollTop+delta);
         }
-      } else if (attempt===0 || target?.anchor) {
+      } else if (target?.anchor?.isConnected) {
+        // A placeholder can be mounted before the actual message bubble.
+        const delta=offset(target.anchor)+(target.inset || 0)-inset;
+        if (Math.abs(delta)>1) clampScroll(pane.scrollTop+delta);
+      } else if (attempt===0) {
         clampScroll(height()-estimate(m)-inset);
       } else {
         // Correct stale estimates after layout changes using the visible range.
@@ -408,7 +426,7 @@
   window.addEventListener('resize',rescan);
   window.addEventListener('popstate',rescan);
   window.navigation?.addEventListener('navigatesuccess',rescan);
-  const watched = [selector,virtual,roleSelector,areaSelector].join(',');
+  const watched = [selector,turn,virtual,roleSelector,areaSelector].join(',');
   // A CSS transition may reveal pre-mounted turns without inserting a single node.
   setInterval(()=>{
     if (!document.hidden && (route!==location.pathname || !host.isConnected ||
@@ -418,7 +436,7 @@
     if (!host.isConnected || route!==location.pathname || records.some(r=>r.target!==host && r.target.nodeType===1 && inChat(r.target) && (r.type==='attributes' ||
       [...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1 && (n.matches(watched)||n.querySelector(watched)))))) rescan();
   }).observe(document.documentElement,{subtree:true,childList:true,attributes:true,
-    attributeFilter:['hidden','inert','data-turn','data-conversation-role','data-message-author-role','data-user-message-bubble','data-turn-key','data-content-search-turn-key']});
+    attributeFilter:['hidden','inert','data-turn','data-conversation-role','data-message-author-role','data-user-message-bubble','data-content-search-unit-key','data-turn-key','data-content-search-turn-key']});
   document.dispatchEvent(new Event('local-prompt-ready-v1'));
   rescan();
 })();

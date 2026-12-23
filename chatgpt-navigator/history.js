@@ -38,6 +38,7 @@
   }
   function parse(data,legacy,expected) {
     const body=data.data || data;
+    const info=body.page_info;
     const meta=body.pagination || body;
     let items=[], missing;
     if (body.mapping && !Array.isArray(body.mapping)) {
@@ -65,6 +66,10 @@
         items=items.slice().reverse();
     }
     const rows=items.map(x=>row(x.message || x,x.id)).filter(Boolean);
+    // A page can be empty while the server still has earlier turns.
+    // Only use the opaque cursor from this schema, never a message ID.
+    if (info) return {rows,missing,end:info.has_previous_page===false,
+      cursor:info.has_previous_page===true ? info.start_cursor : null, paginated:true};
     const hasMore=meta.has_more_before ?? meta.has_more ?? meta.has_previous_page ?? body.has_more_messages;
     const cursor=meta.next_before ?? meta.before_cursor ?? meta.next_cursor ?? meta.previous_cursor ?? meta.before;
     const oldest=items[0]?.message?.id || items[0]?.id;
@@ -115,7 +120,7 @@
         rows=added.concat(rows);
         session={id,rows,seen};
         if (legacy || page.end) return finish('end');
-        if (pages>1 && !added.length) return finish('partial');
+        if (!page.paginated && pages>1 && !added.length) return finish('partial');
         if (pages>=41 || typeof page.cursor!=='string' || !page.cursor || cursors.has(page.cursor))
           return finish('partial');
         cursors.add(page.cursor);

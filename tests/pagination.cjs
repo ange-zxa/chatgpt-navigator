@@ -20,6 +20,11 @@ const extension=require('node:path').resolve(__dirname,'../chatgpt-navigator');
       if(url.searchParams.has('refresh')) return r.fulfill({json:{conversation_id:id,
         messages:[user(5),...(url.searchParams.get('refresh')==='new'?[user(6)]:[]),
           {id:'answer',author:{role:'assistant'}}],has_more:true,next_cursor:'p1'}});
+      if(id==='desktop' || id==='missing'){
+        const messages=!before?[user(5)]:before==='p1'?[]:[user(3),user(4)];
+        const page_info={has_previous_page:before!=='p2',start_cursor:id==='missing'?null:before?'p2':'p1'};
+        return r.fulfill({json:{conversation_id:id,messages,page_info}});
+      }
       if(!before) return r.fulfill({json:{conversation_id:id,messages:[user(4),user(5)],has_more:true,next_cursor:'p1'}});
       if(id==='limit') return r.fulfill({status:429,body:'limited'});
       if(id==='deny') return r.fulfill({status:403,body:'denied'});
@@ -30,12 +35,12 @@ const extension=require('node:path').resolve(__dirname,'../chatgpt-navigator');
     });
     const scan=page.locator('#scan');
     const buttons=page.locator('#local-prompt-navigator nav button');
-    for(const [id,title,count,calls] of [['good','已读取',5,3],['midload','已读取',6,3],['cycle','部分记录',3,2],['limit','请求受限',2,2],['deny','访问被拒绝',2,2],['unknown','未识别',2,2],['cancel','后台分页已停止',2,1],['switch','',0,1]]){
+    for(const [id,title,count,calls] of [['desktop','已读取',3,3],['missing','部分记录',1,1],['good','已读取',5,3],['midload','已读取',6,3],['cycle','部分记录',3,2],['limit','请求受限',2,2],['deny','访问被拒绝',2,2],['unknown','未识别',2,2],['cancel','后台分页已停止',2,1],['switch','',0,1]]){
       requests.length=0;
       await page.goto('https://chatgpt.com/c/'+id);
       await scan.waitFor({timeout:3000});
       await page.evaluate(id=>fetch('/backend-api/conversations/'+id+'?num_turns=2&include_has_versions=true').then(r=>r.json()).then(()=>true),id);
-      await scan.filter({hasText:'…'}).waitFor({timeout:2000});
+      if(id!=='missing') await scan.filter({hasText:'…'}).waitFor({timeout:2000});
       if(id==='midload'){
         await page.evaluate(async()=>{
           document.querySelector('main > div').insertAdjacentHTML('beforeend','<section data-turn-key="u6"><div data-user-message-bubble>问题 6</div></section>');
@@ -54,6 +59,29 @@ const extension=require('node:path').resolve(__dirname,'../chatgpt-navigator');
       }
       assert.equal(requests.length,calls,id);
       for(const [i,req] of requests.entries())assert.deepEqual(req,['https://chatgpt.com','/backend-api/conversations/'+id+(i?'/messages':''),i?'p'+i:null,'GET','2']);
+      if(id==='desktop'){
+        assert.equal(await buttons.first().getAttribute('aria-label'),'提问 1 问题 3');
+        await page.evaluate(()=>{
+          const main=document.querySelector('main');
+          main.firstChild.insertAdjacentHTML('afterbegin','<section data-content-search-unit-key="u3" style="margin-top:1500px;height:750px"></section>');
+          main.onscroll=()=>{
+            const target=main.querySelector('[data-content-search-unit-key]');
+            if(Math.abs(target.getBoundingClientRect().top-100)<70 && !target.firstChild)
+              target.innerHTML='<div data-user-message-bubble>已渲染的第三条</div>';
+          };
+        });
+        await buttons.first().click();
+        await page.locator('[data-content-search-unit-key] [data-user-message-bubble]').waitFor({timeout:3000});
+        await scan.filter({hasText:/^3$/}).waitFor({timeout:2500});
+        assert.equal(await buttons.count(),3);
+        await page.locator('nav [data-index="0"][aria-current]').waitFor({timeout:2000});
+        await page.locator('[data-content-search-unit-key]').evaluate(el=>el.style.height='50px');
+        await buttons.first().click();
+        await scan.filter({hasText:/^3$/}).waitFor({timeout:2500});
+        await page.locator('nav [data-index="0"][aria-current]').waitFor({timeout:2000});
+        await page.locator('main').evaluate(el=>el.scrollTop+=75);
+        await page.locator('nav [data-index="2"][aria-current]').waitFor({timeout:2000});
+      }
       if(id==='good'){
         const first=await buttons.first().elementHandle();
         const refresh=type=>page.evaluate(type=>fetch('/backend-api/conversations/good?refresh='+type).then(r=>r.json()).then(()=>true),type);
