@@ -2,11 +2,11 @@
 
 在 ChatGPT 网页左侧显示当前对话的提问列表。鼠标悬停在短横线上可以预览问题，点击即可跳转。当前阅读位置用较长的横线标出。
 
-**v1.3.4 实验版** · 独立开发的 Chrome 扩展，与 OpenAI 无隶属关系。
+**v1.3.5 实验版** · 独立开发的 Chrome 扩展，与 OpenAI 无隶属关系。
 
 ## 安装
 
-1. [下载插件 ZIP](./chatgpt-navigator-v1.3.4-experimental.zip) 并解压。也可以直接克隆本仓库。
+1. [下载插件 ZIP](./chatgpt-navigator-v1.3.5-experimental.zip) 并解压。也可以直接克隆本仓库。
 2. 打开 Chrome 地址栏，输入 `chrome://extensions/`，开启「开发者模式」。
 3. 点击「加载已解压的扩展程序」，选择含有 `manifest.json` 的 [chatgpt-navigator](./chatgpt-navigator) 文件夹。
 4. 刷新已打开的 ChatGPT 网页，进入一条已有提问的对话。

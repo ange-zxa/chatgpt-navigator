@@ -185,6 +185,20 @@
   function bubbleText(el) {
     return (el.innerText || el.textContent || '').trim().slice(0,800) || '图片或附件';
   }
+  // Use the same key before and after a server refresh. A search unit may
+  // identify a subpart of the prompt, e.g. "<message-id>:0:user".
+  function messageKey(el) {
+    const direct=el.closest('[data-message-id]')?.getAttribute('data-message-id');
+    if (direct) return direct;
+    const group=el.closest('[data-chatgpt-search-message-ids]');
+    const ids=group?.getAttribute('data-chatgpt-search-message-ids')?.match(/[\w-]+/g) || [];
+    const unit=el.closest('[data-content-search-unit-key]')?.getAttribute('data-content-search-unit-key');
+    const prefix=unit?.split(':')[0];
+    if (prefix && ids.includes(prefix)) return prefix;
+    if (ids.length===1) return ids[0];
+    if (prefix && prefix===el.closest('[data-turn-key]')?.getAttribute('data-turn-key')) return prefix;
+  }
+  const provisional = new WeakMap();
   function matchRow(el) {
     // A virtualized turn may still carry the previous message's group key.
     // Only use group hints when no more specific message key is available.
@@ -261,16 +275,26 @@
     const seen = new Set();
     for (const el of nodes) {
       const wrapper = el.closest(turn);
-      const row = historyRows.length && matchRow(el);
-      const base = row?.key || keyOf(wrapper) || (persistent && el.closest('[data-virtualized-turn]')
+      const id=messageKey(el);
+      const row=id ? byId.get(id) : historyRows.length && matchRow(el);
+      const base = row?.key || id || keyOf(wrapper) || (persistent && el.closest('[data-virtualized-turn]')
         ? 'position:'+Math.round(distance(el))+':'+el.textContent.slice(0,50) : el);
+      // A temporary DOM key can be replaced while the same bubble stays mounted.
+      const prior=provisional.get(el);
+      if (prior && prior.key!==base && cache.get(prior.key)===prior &&
+          prior.index===undefined && !seen.has(prior.key) &&
+          normalize(prior.text)===normalize(bubbleText(el))) cache.delete(prior.key);
+      if (id && seen.has(base)) continue;
       let key = base;
       for (let n=2; seen.has(key); n++) key = String(base)+'#'+n;
       seen.add(key);
       const m = cache.get(key) || {key};
       m.el = el;
       // History owns the preview. Recycled DOM nodes only supply geometry.
-      if (m.index===undefined) m.text=bubbleText(el);
+      if (m.index===undefined) {
+        m.text=bubbleText(el);
+        provisional.set(el,m);
+      } else provisional.delete(el);
       m.dist = distance(el);
       m.inset = wrapper ? offset(el)-offset(wrapper) : 0;
       cache.set(key,m);
@@ -278,7 +302,8 @@
     if (persistent) {
       for (const anchor of scope.querySelectorAll(turn)) {
         if (!inChat(anchor)) continue;
-        const m = byId.get(keyOf(anchor)) || cache.get(keyOf(anchor));
+        const key=keyOf(anchor);
+        const m = byId.get(key) || cache.get(key) || byId.get(key?.split(':')[0]);
         if (m && !m.el && anchor.getClientRects().length) {
           m.anchor = anchor;
           m.dist = distance(anchor)-(m.inset || 0);
