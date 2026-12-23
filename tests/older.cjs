@@ -35,7 +35,7 @@ const extension=require('node:path').resolve(__dirname,'../chatgpt-navigator');
       const marker=page.locator('[data-chatgpt-search-message-ids="m-'+i+'"]');
       await marker.waitFor({timeout:9000});
       await page.waitForFunction(i=>{
-        const el=document.querySelector('[data-chatgpt-search-message-ids="m-'+i+'"]');
+        const el=document.querySelector('[data-turn-key="different-'+i+'"] [data-user-message-bubble]');
         return el && Math.abs(el.getBoundingClientRect().top-83)<4;
       },i,{timeout:3500});
       await rail.locator('#scan').filter({hasText:/^24$/}).waitFor({timeout:3000});
@@ -49,8 +49,33 @@ const extension=require('node:path').resolve(__dirname,'../chatgpt-navigator');
     assert.equal(await page.evaluate(()=>window.scrolls),0);
     assert.equal(await page.locator('main').evaluate(e=>e.scrollTop),before);
     console.log('PASS: trusted manual refresh, zero scroll events');
+    const checkPreview=async i=>{
+      await page.mouse.move(600,200);
+      const button=rail.locator('nav button').nth(i);
+      await button.hover();
+      const text=await rail.locator('aside p').innerText();
+      assert.equal(text,'提问 '+i);
+      assert.equal(await button.getAttribute('aria-label'),'提问 '+(i+1)+' '+text);
+    };
+    await checkPreview(1);
     await go(1);
+    await checkPreview(1);
     await go(22);
+    await checkPreview(1);
+    await checkPreview(22);
+    // Simulate adjacent recycled containers with stale group IDs.
+    await page.evaluate(()=>{
+      for (const i of [2,3]) {
+        const section=document.querySelector('[data-turn-key="different-'+i+'"]');
+        const wrap=section.firstChild;
+        wrap.setAttribute('data-chatgpt-search-message-ids','m-'+(5-i));
+        wrap.firstChild.setAttribute('data-message-id','m-'+i);
+      }
+    });
+    await go(2);
+    await checkPreview(2);
+    await checkPreview(3);
+    console.log('PASS: stable preview before and after jumps, direct ID wins over stale group ID');
     console.log('PASS: five deferred prepends, divergent prompt text, forward jump');
   } finally { await browser.close(); }
 })();

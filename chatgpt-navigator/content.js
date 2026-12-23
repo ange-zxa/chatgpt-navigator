@@ -95,10 +95,11 @@
       '，共 '+list.length+' 条提问。点击在原位刷新目录';
     control.setAttribute('aria-label',control.title);
   }
-  function preview(b) {
+  function preview(b,m) {
     const i = Number(b.dataset.index);
+    if (!b.isConnected || list[i]!==m) { tip.hidden=true; return; }
     tip.querySelector('small').textContent = '提问 '+(i+1)+' / '+list.length;
-    tip.querySelector('p').textContent = list[i].text;
+    tip.querySelector('p').textContent = m.text;
     tip.hidden = false;
     const y = b.getBoundingClientRect().top + b.offsetHeight/2 - tip.offsetHeight/2;
     tip.style.top = Math.max(6, Math.min(y, innerHeight-tip.offsetHeight-6)) - host.getBoundingClientRect().top+'px';
@@ -118,7 +119,7 @@
       b.dataset.index = i;
       m.label = m.text;
       b.setAttribute('aria-label','提问 '+(i+1)+' '+m.text.slice(0,80));
-      b.onmouseenter = b.onfocus = () => preview(b);
+      b.onmouseenter = b.onfocus = () => preview(b,m);
       b.onmouseleave = b.onblur = () => { tip.hidden = true; };
       b.onclick = () => {
         tip.hidden = true;
@@ -181,20 +182,30 @@
     }
     rescan();
   });
+  function bubbleText(el) {
+    return (el.innerText || el.textContent || '').trim().slice(0,800) || '图片或附件';
+  }
   function matchRow(el) {
+    // A virtualized turn may still carry the previous message's group key.
+    // Only use group hints when no more specific message key is available.
+    let group, unit, turnRow;
     for (let a=el;a && a!==main;a=a.parentElement) {
-      // ChatGPT may put a list of message IDs on a wrapper, separate from the turn key.
+      const direct=byId.get(a.getAttribute('data-message-id'));
+      if (direct) return direct;
+      unit ??= byId.get(a.getAttribute('data-content-search-unit-key'));
       const ids=a.getAttribute('data-chatgpt-search-message-ids');
-      if (ids) {
+      if (ids && !group) {
         const matches=new Set((ids.match(/[\w-]+/g)||[]).map(id=>byId.get(id)).filter(Boolean));
-        if (matches.size===1) return matches.values().next().value;
+        if (matches.size===1) group=matches.values().next().value;
       }
-      for (const attr of ['data-message-id','data-content-search-unit-key','data-turn-key','data-content-search-turn-key']) {
-        const row=byId.get(a.getAttribute(attr));
-        if (row) return row;
-      }
+      turnRow ??= byId.get(a.getAttribute('data-turn-key')) ||
+        byId.get(a.getAttribute('data-content-search-turn-key'));
     }
-    return byText.get(normalize(el.textContent.trim().slice(0,800)));
+    if (unit) return unit;
+    const hint=group || turnRow;
+    const text=normalize(bubbleText(el));
+    if (hint && normalize(hint.text)===text) return hint;
+    return byText.get(text) || hint;
   }
   const excluded = 'aside,dialog,[role="dialog"],[role="complementary"],[data-testid*="file-preview"],[data-testid*="artifact-panel"],[data-testid*="side-panel"]';
   const inChat = el => !el.closest(excluded);
@@ -258,7 +269,8 @@
       seen.add(key);
       const m = cache.get(key) || {key};
       m.el = el;
-      m.text = el.textContent.trim().slice(0,800) || '图片或附件';
+      // History owns the preview. Recycled DOM nodes only supply geometry.
+      if (m.index===undefined) m.text=bubbleText(el);
       m.dist = distance(el);
       m.inset = wrapper ? offset(el)-offset(wrapper) : 0;
       cache.set(key,m);
@@ -440,10 +452,14 @@
         (host.hidden && location.pathname.includes('/c/')) || (list.length && !pane?.isConnected))) rescan();
   },1000);
   new MutationObserver(records=>{
-    if (!host.isConnected || route!==location.pathname || records.some(r=>r.target!==host && r.target.nodeType===1 && inChat(r.target) && (r.type==='attributes' ||
+    const promptChanged=records.some(r=>{
+      const el=r.target.nodeType===3 ? r.target.parentElement : r.target;
+      return el?.closest?.(selector) && inChat(el);
+    });
+    if (promptChanged || !host.isConnected || route!==location.pathname || records.some(r=>r.target!==host && r.target.nodeType===1 && inChat(r.target) && (r.type==='attributes' ||
       [...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1 && (n.matches(watched)||n.querySelector(watched)))))) rescan();
-  }).observe(document.documentElement,{subtree:true,childList:true,attributes:true,
-    attributeFilter:['hidden','inert','data-turn','data-conversation-role','data-message-author-role','data-user-message-bubble','data-chatgpt-search-message-ids','data-content-search-unit-key','data-turn-key','data-content-search-turn-key']});
+  }).observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,
+    attributeFilter:['hidden','inert','data-turn','data-conversation-role','data-message-author-role','data-user-message-bubble','data-message-id','data-chatgpt-search-message-ids','data-content-search-unit-key','data-turn-key','data-content-search-turn-key']});
   document.dispatchEvent(new Event('local-prompt-ready-v1'));
   rescan();
 })();
