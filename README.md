@@ -1,36 +1,53 @@
 # ChatGPT 提问导航
 
-在 ChatGPT 网页左侧显示当前对话的提问列表。鼠标悬停在短横线上可以预览问题，点击即可跳转。当前阅读位置用较长的横线标出。
+[下载 v1.3.5 实验版](https://github.com/ange-zxa/chatgpt-navigator/releases/download/v1.3.5/chatgpt-navigator-v1.3.5.zip) · [发布说明](https://github.com/ange-zxa/chatgpt-navigator/releases/tag/v1.3.5) · [English](README.en.md)
 
-**v1.3.5 实验版** · 独立开发的 Chrome 扩展，与 OpenAI 无隶属关系。
+在 ChatGPT 网页左侧，**悬停预览提问，点击跳回原文**。每条短横线对应一次提问，长横线标出当前阅读位置。新提问会追加到末尾。
 
-## 安装
+![在模拟对话中阅读第 4 条回答，同时悬停预览第 6 条提问](preview.png)
 
-1. [下载插件 ZIP](./chatgpt-navigator-v1.3.5-experimental.zip) 并解压。也可以直接克隆本仓库。
-2. 打开 Chrome 地址栏，输入 `chrome://extensions/`，开启「开发者模式」。
-3. 点击「加载已解压的扩展程序」，选择含有 `manifest.json` 的 [chatgpt-navigator](./chatgpt-navigator) 文件夹。
-4. 刷新已打开的 ChatGPT 网页，进入一条已有提问的对话。
+*截图来自安装了本扩展的独立 Chrome 测试环境，对话为虚构示例。*
+
+## 安装与更新
+
+1. 下载上方的 `chatgpt-navigator-v1.3.5.zip`，解压到打算长期保留的位置。
+2. 在 Chrome 地址栏输入 `chrome://extensions/`，打开「开发者模式」。
+3. 点击「加载已解压的扩展程序」，选择直接包含 `manifest.json` 的 `chatgpt-navigator` 文件夹。
+4. 刷新 ChatGPT 网页，打开一条已有提问的对话。
+
+更新时用新版替换原目录中的文件，在扩展管理页点击「重新加载」，再刷新网页。若选择新目录，请先停用旧版，避免同时运行两份插件。手动安装的版本需要自行更新。
 
 ## 使用
 
-- 打开对话后，插件尝试在后台分页加载历史提问。新提问追加到列表末尾。助手更新回答时不会重新开始分页。
-- 左侧数字显示已找到的提问数。悬停可查看来源和加载状态。出现省略号时，点击数字或按 Esc 可停止后台加载。
-- 点击数字会在原位置刷新目录，不滚动对话。只有点击提问横线才触发定位滚动。
+| 操作 | 效果 |
+| --- | --- |
+| 悬停或用 Tab 聚焦横线 | 预览提问，点击或按回车跳转 |
+| 悬停在数字上 | 查看提问数量、来源和加载状态 |
+| 空闲时点击数字 | 原位刷新目录，无需滚动页面 |
+| 加载或定位时按 Esc | 停止当前操作 |
+
+**v1.3.5** 修复了点击最后一条导航后再提问，末尾可能出现两条不同格式预览的问题。主动发送两次相同内容仍保留两条记录。
 
 ## 隐私与限制
 
-扩展在 `chatgpt.com` 和 `chat.openai.com` 上运行。它读取当前对话的网页内容和匹配的响应，并使用网页已有的登录状态向同一站点请求更早的消息。提问预览保存在页面内存中，页面内其他脚本也能观察传递预览的事件。扩展不会将对话上传至第三方服务。
+插件会读取当前对话，借用网页的登录状态向 ChatGPT 请求更早的消息。为支持手动刷新，当前请求及请求头会在内存中暂存最多 5 分钟。请在安装前阅读[隐私说明](PRIVACY.md)。
 
-分页依赖 ChatGPT 网页内部接口。已用模拟数据测试，真实网页上的历史记录可能不完整。编辑旧提问或切换回答分支后，可能需要刷新页面。详见[使用说明与请求限制](./chatgpt-navigator/README.md)。
+分页依赖网页内部接口，目录可能不完整。跳转到尚未加载的提问时，页面可能多次滚动。若切换回答分支后记录不符，请刷新网页。[查看详细说明](chatgpt-navigator/README.md)
 
-## 本地测试
+[反馈问题](https://github.com/ange-zxa/chatgpt-navigator/issues/new)时请提供 Chrome 和插件版本、复现步骤及预期效果。请勿公开聊天原文、请求头、登录凭据或未打码截图。
 
-安装 Node.js 后在仓库根目录执行以下命令。测试使用独立浏览器和模拟页面，无需登录 ChatGPT。
+## 测试
+
+在安装了 Node.js 的环境中，从仓库根目录运行以下命令。测试使用独立浏览器和模拟对话，无需登录。
 
 ```sh
-npm install --no-save --package-lock=false playwright
+npm install --no-save --package-lock=false playwright@1.66.1
 npx playwright install chromium
 for test in tests/*.cjs; do node "$test" || exit 1; done
 ```
 
-为支持手动刷新，插件在内存中暂存网页发出的当前对话请求（包含原请求头及凭据设置），最长 5 分钟，切换对话或离开页面时清除。不会写入磁盘。请求过期后，点击数字只刷新本地目录。
+## 使用许可
+
+[仅限非商业自用和自行修改](LICENSE)。未经另行书面授权，不得商用或另行分发原版及修改版。欢迎分享本仓库链接。
+
+本项目由第三方独立开发，与 OpenAI 无隶属关系，未经其赞助或背书。
